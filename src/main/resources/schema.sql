@@ -1,0 +1,34 @@
+CREATE TABLE IF NOT EXISTS coupon_activity (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    name VARCHAR(100) NOT NULL,
+    total_stock INT NOT NULL,
+    start_time DATETIME(3) NOT NULL,
+    end_time DATETIME(3) NOT NULL,
+    create_time DATETIME(3) NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT ck_coupon_activity_stock CHECK (total_stock > 0),
+    CONSTRAINT ck_coupon_activity_window CHECK (end_time > start_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS coupon_stock (
+    activity_id BIGINT NOT NULL,
+    remain_stock INT NOT NULL,
+    version BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (activity_id),
+    CONSTRAINT fk_coupon_stock_activity FOREIGN KEY (activity_id) REFERENCES coupon_activity (id),
+    CONSTRAINT ck_coupon_stock_remain CHECK (remain_stock >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS user_coupon (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    activity_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    request_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    create_time DATETIME(3) NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_user_coupon_activity_user UNIQUE (activity_id, user_id),
+    CONSTRAINT uq_user_coupon_request UNIQUE (request_id),
+    CONSTRAINT fk_user_coupon_activity FOREIGN KEY (activity_id) REFERENCES coupon_activity (id),
+    CONSTRAINT ck_user_coupon_user CHECK (user_id > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
