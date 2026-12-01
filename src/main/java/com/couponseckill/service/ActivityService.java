@@ -29,6 +29,9 @@ public class ActivityService {
         this.stockMapper = stockMapper;
     }
 
+    /**
+     * 创建活动并初始化库存。两张表在同一事务内写入，任一写入失败时整体回滚。
+     */
     @Transactional
     public ActivityView create(CreateActivityRequest request) {
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
@@ -54,6 +57,7 @@ public class ActivityService {
 
     private LocalDateTime parseUtc(String value) {
         try {
+            // MySQL 的 DATETIME(3) 按 UTC 存储，先转换时区，再丢弃偏移量。
             LocalDateTime utc = OffsetDateTime.parse(value).withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime();
             if (utc.getYear() < 1000 || utc.getYear() > 9999) {
                 throw invalidTime("UTC 时间超出支持范围");

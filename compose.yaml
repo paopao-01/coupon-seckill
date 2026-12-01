@@ -1,5 +1,6 @@
 name: coupon-seckill
 
+# 端口只映射到本机，使用独立的宿主端口以便与已有中间件容器共存。
 services:
   mysql:
     image: mysql:8.0
@@ -34,6 +35,7 @@ services:
 
   rabbitmq:
     image: rabbitmq:4.2.9-management
+    # RabbitMQ 默认节点名包含主机名，固定主机名便于重建容器时继续使用原数据卷。
     hostname: coupon-rabbitmq
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-coupon}

@@ -19,6 +19,7 @@ public class CouponSeckillApplication {
 
     @Bean
     Jackson2ObjectMapperBuilderCustomizer rejectNonStringText() {
+        // 接口约定 ID 等文本字段使用 JSON 字符串，避免数字或布尔值被隐式转换后通过校验。
         return builder -> builder.postConfigurer(mapper -> mapper.coercionConfigFor(LogicalType.Textual)
                 .setCoercion(CoercionInputShape.Integer, CoercionAction.Fail)
                 .setCoercion(CoercionInputShape.Float, CoercionAction.Fail)

@@ -17,6 +17,7 @@ public record CreateActivityRequest(
 
     public CreateActivityRequest {
         if (name != null) {
+            // 先去除首尾空白，让长度校验与最终存入数据库的名称采用同一口径。
             name = name.strip();
         }
     }

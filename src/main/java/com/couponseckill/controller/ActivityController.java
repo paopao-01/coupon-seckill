@@ -35,6 +35,7 @@ public class ActivityController {
     public ResponseEntity<ApiResponse<ActivityView>> create(
             @RequestHeader(name = "X-Admin-Token", required = false) String suppliedToken,
             @Valid @RequestBody CreateActivityRequest request) {
+        // 本机管理入口使用时序安全的字节比较校验令牌。
         if (suppliedToken == null || !MessageDigest.isEqual(adminToken,
                 suppliedToken.getBytes(StandardCharsets.UTF_8))) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ADMIN_FORBIDDEN", "管理令牌无效或缺失");

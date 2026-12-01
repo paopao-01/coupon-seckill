@@ -110,6 +110,7 @@ class CouponGrabServiceTest {
     @Test
     void returnsWinningClaimWhenConcurrentInsertHitsUniqueIndex() {
         openActivity();
+        // 模拟初次判重未发现记录，但另一事务在本次插入前已经成功领取。
         when(stockMapper.findRemainingStock(42)).thenReturn(2);
         when(stockMapper.writeBaselineStock(42, 1)).thenReturn(1);
         when(userCouponMapper.insertClaim(eq(42L), eq(2001L), anyString(), any(LocalDateTime.class)))

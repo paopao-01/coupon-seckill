@@ -33,6 +33,9 @@ public class CouponGrabService {
         this.userCouponMapper = userCouponMapper;
     }
 
+    /**
+     * 同步领取一张优惠券。库存改动和领取记录一并提交，重复领取会抛出携带原请求 ID 的业务异常。
+     */
     @Transactional
     public CouponGrabView grab(GrabCouponRequest request) {
         long activityId = parseId(request.activityId());
@@ -41,6 +44,7 @@ public class CouponGrabService {
         if (window == null) {
             throw new ApiException(HttpStatus.NOT_FOUND, "ACTIVITY_NOT_FOUND", "活动不存在");
         }
+        // 活动窗口采用 [startTime, endTime)，按数据库的 UTC 毫秒精度比较。
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
         if (now.isBefore(window.startTime())) {
             throw new ApiException(HttpStatus.CONFLICT, "ACTIVITY_NOT_STARTED", "活动尚未开始");
@@ -71,7 +75,7 @@ public class CouponGrabService {
                 throw new IllegalStateException("Coupon claim insert did not affect one row");
             }
         } catch (DuplicateKeyException exception) {
-            // 锁定读获取已提交的领取记录，抛出业务异常使本次库存写入回滚。
+            // 唯一索引冲突时取回已提交的请求 ID，抛出异常让事务回滚本次已写入的库存。
             String winningRequestId = userCouponMapper.lockRequestId(activityId, userId);
             if (winningRequestId != null) {
                 throw alreadyClaimed(winningRequestId);

@@ -134,6 +134,7 @@ class ActivityServiceTest {
     }
 
     private void returnGeneratedActivityId() {
+        // 模拟 MyBatis 将数据库生成的主键回填给实体，供后续插入库存引用。
         when(activityMapper.insert(any(CouponActivity.class))).thenAnswer(invocation -> {
             CouponActivity activity = invocation.getArgument(0);
             ReflectionTestUtils.setField(activity, "id", 42L);

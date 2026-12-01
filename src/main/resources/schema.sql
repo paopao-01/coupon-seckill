@@ -1,3 +1,4 @@
+-- DATETIME(3) 保存的时间统一按 UTC 解释，由应用在写入前完成时区转换。
 CREATE TABLE IF NOT EXISTS coupon_activity (
     id BIGINT NOT NULL AUTO_INCREMENT,
     name VARCHAR(100) NOT NULL,
@@ -19,6 +20,7 @@ CREATE TABLE IF NOT EXISTS coupon_stock (
     CONSTRAINT ck_coupon_stock_remain CHECK (remain_stock >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- 活动与用户的联合唯一索引兜底一人一券，请求 ID 的唯一索引保护单次领取记录。
 CREATE TABLE IF NOT EXISTS user_coupon (
     id BIGINT NOT NULL AUTO_INCREMENT,
     activity_id BIGINT NOT NULL,
