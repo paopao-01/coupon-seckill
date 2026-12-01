@@ -19,8 +19,9 @@ public class ApiExceptionHandler {
     private static final Logger LOGGER = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
     @ExceptionHandler(ApiException.class)
-    public ResponseEntity<ApiResponse<Void>> handleBusinessError(ApiException exception) {
-        return failure(exception.status(), exception.code(), exception.getMessage());
+    public ResponseEntity<ApiResponse<Object>> handleBusinessError(ApiException exception) {
+        return ResponseEntity.status(exception.status())
+                .body(new ApiResponse<>(exception.code(), exception.getMessage(), exception.data()));
     }
 
     @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class})
