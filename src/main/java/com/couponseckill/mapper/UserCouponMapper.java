@@ -11,7 +11,7 @@ public interface UserCouponMapper {
     @Select("SELECT request_id FROM user_coupon WHERE activity_id = #{activityId} AND user_id = #{userId}")
     String findRequestId(@Param("activityId") long activityId, @Param("userId") long userId);
 
-    // 并发插入冲突后使用锁定读，避免普通查询继续读取本事务早先建立的快照。
+    // 领取事务在锁定库存后读取已提交的领取记录。
     @Select("""
             SELECT request_id FROM user_coupon
             WHERE activity_id = #{activityId} AND user_id = #{userId} FOR UPDATE

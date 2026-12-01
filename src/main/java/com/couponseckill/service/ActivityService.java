@@ -6,10 +6,16 @@ import com.couponseckill.entity.CouponActivity;
 import com.couponseckill.entity.CouponStock;
 import com.couponseckill.mapper.CouponActivityMapper;
 import com.couponseckill.mapper.CouponStockMapper;
+import com.couponseckill.redis.CouponRedisStore;
 import com.couponseckill.vo.ActivityView;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -21,19 +27,38 @@ import java.time.temporal.ChronoUnit;
 @Service
 public class ActivityService {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(ActivityService.class);
     private final CouponActivityMapper activityMapper;
     private final CouponStockMapper stockMapper;
+    private final CouponRedisStore redis;
+    private final TransactionTemplate transactions;
 
-    public ActivityService(CouponActivityMapper activityMapper, CouponStockMapper stockMapper) {
+    public ActivityService(CouponActivityMapper activityMapper, CouponStockMapper stockMapper,
+                           CouponRedisStore redis, PlatformTransactionManager transactionManager) {
         this.activityMapper = activityMapper;
         this.stockMapper = stockMapper;
+        this.redis = redis;
+        this.transactions = new TransactionTemplate(transactionManager);
+        this.transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     /**
-     * 创建活动并初始化库存。两张表在同一事务内写入，任一写入失败时整体回滚。
+     * 活动与库存一并提交，随后预热 Redis。预热未确认时保留活动 ID 并返回 ready=false。
      */
-    @Transactional
     public ActivityView create(CreateActivityRequest request) {
+        ActivityView activity = transactions.execute(status -> insertActivity(request));
+        boolean ready;
+        try {
+            ready = redis.warmUp(activity);
+        } catch (DataAccessException exception) {
+            LOGGER.warn("Activity warm-up unavailable, activityId={}", activity.activityId());
+            ready = false;
+        }
+        return new ActivityView(activity.activityId(), activity.name(), activity.totalStock(), activity.startTime(),
+                activity.endTime(), activity.status(), ready);
+    }
+
+    private ActivityView insertActivity(CreateActivityRequest request) {
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         LocalDateTime start = parseUtc(request.startTime());
         LocalDateTime end = parseUtc(request.endTime());
@@ -52,7 +77,7 @@ public class ActivityService {
 
         String status = createdAt.isBefore(start) ? "NOT_STARTED" : "ACTIVE";
         return new ActivityView(activity.getId().toString(), request.name(), request.totalStock(),
-                start.toInstant(ZoneOffset.UTC), end.toInstant(ZoneOffset.UTC), status, true);
+                start.toInstant(ZoneOffset.UTC), end.toInstant(ZoneOffset.UTC), status, false);
     }
 
     private LocalDateTime parseUtc(String value) {
