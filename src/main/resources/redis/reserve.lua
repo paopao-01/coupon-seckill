@@ -58,4 +58,4 @@ redis.call('DECR', KEYS[2])
 redis.call('SADD', KEYS[3], user)
 redis.call('SET', KEYS[4], pending)
 redis.call('ZADD', KEYS[5], now, request .. ':' .. user)
-return 'RESERVED'
+return 'RESERVED|' .. string.format('%.0f', now)

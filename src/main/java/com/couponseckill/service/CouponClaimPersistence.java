@@ -52,18 +52,6 @@ public class CouponClaimPersistence {
         return complete(decision, APPLIED, null);
     }
 
-    /** 在新事务重取同一决议锁，已提交的成功优先于随后到来的取消。 */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public Decision cancelFailedClaim(long activityId, long userId, String requestId) {
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
-        Decision decision = lockDecision(activityId, userId, requestId, now);
-        if (!PROCESSING.equals(decision.status())) {
-            return decision;
-        }
-        String reason = claims.findRequestId(activityId, userId) == null ? "PROCESSING_FAILED" : "ALREADY_CLAIMED";
-        return complete(decision, CANCELLED, reason);
-    }
-
     private Decision lockDecision(long activityId, long userId, String requestId, LocalDateTime now) {
         decisions.lockOrInsert(requestId, activityId, userId, now);
         Decision decision = decisions.lock(requestId);

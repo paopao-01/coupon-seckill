@@ -7,16 +7,17 @@ import com.couponseckill.mapper.ClaimDecisionMapper.Decision;
 import com.couponseckill.mapper.CouponActivityMapper;
 import com.couponseckill.mapper.CouponActivityMapper.ActivityWindow;
 import com.couponseckill.mapper.UserCouponMapper;
+import com.couponseckill.mq.CouponGrabPublisher;
 import com.couponseckill.redis.CouponRedisStore;
 import com.couponseckill.redis.CouponRedisStore.Reservation;
 import com.couponseckill.vo.CouponGrabView;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.amqp.AmqpException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataRetrievalFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.TransactionException;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -29,20 +30,23 @@ public class CouponGrabService {
 
     private final CouponRedisStore redis;
     private final CouponClaimPersistence persistence;
+    private final CouponGrabPublisher publisher;
     private final CouponActivityMapper activities;
     private final UserCouponMapper claims;
     private final ClaimDecisionMapper decisions;
 
     public CouponGrabService(CouponRedisStore redis, CouponClaimPersistence persistence,
+                             CouponGrabPublisher publisher,
                              CouponActivityMapper activities, UserCouponMapper claims, ClaimDecisionMapper decisions) {
         this.redis = redis;
         this.persistence = persistence;
+        this.publisher = publisher;
         this.activities = activities;
         this.claims = claims;
         this.decisions = decisions;
     }
 
-    /** Redis 预扣后同步提交 MySQL。终态暂时未知时保留预扣并返回原请求 ID。 */
+    /** Redis 预扣后发起投递，返回原请求 ID 供调用方查询终态。 */
     public CouponGrabView grab(GrabCouponRequest request) {
         long activityId = parseId(request.activityId());
         long userId = parseId(request.userId());
@@ -51,23 +55,22 @@ public class CouponGrabService {
         try {
             reservation = redis.reserve(activityId, userId, requestId);
         } catch (DataAccessException exception) {
-            // Lua 可能已执行完成，只有读到本次 PENDING 时才能确认已受理。
             try {
-                CouponGrabView cached = redis.result(activityId, userId);
-                if (cached != null && requestId.equals(cached.requestId()) && "PENDING".equals(cached.status())) {
-                    return cached;
-                }
+                reservation = redis.recoverReservation(activityId, userId, requestId);
             } catch (DataAccessException verificationFailure) {
                 LOGGER.warn("Reservation status unavailable, activityId={}, requestId={}", activityId, requestId);
+                throw unavailable();
             }
-            throw unavailable();
+            if (reservation == null) {
+                throw unavailable();
+            }
         }
 
         switch (reservation.code()) {
             case "RESERVED" -> { }
             case "PENDING" -> { return new CouponGrabView(reservation.requestId(), "PENDING"); }
             case "ALREADY_CLAIMED" -> throw alreadyClaimed(success(reservation.requestId()));
-            case "SOLD_OUT" -> throw soldOut(null);
+            case "SOLD_OUT" -> throw new ApiException(HttpStatus.CONFLICT, "SOLD_OUT", "优惠券已抢完");
             case "NOT_STARTED" -> throw conflict("ACTIVITY_NOT_STARTED", "活动尚未开始");
             case "ENDED" -> throw conflict("ACTIVITY_ENDED", "活动已结束");
             case "NOT_READY" -> throw activityNotReady(activityId);
@@ -78,39 +81,24 @@ public class CouponGrabService {
             }
         }
 
-        Decision decision;
         try {
-            decision = persistence.apply(activityId, userId, requestId);
-        } catch (DataAccessException | TransactionException | IllegalStateException exception) {
-            LOGGER.warn("Claim commit failed, activityId={}, requestId={}, error={}",
+            publisher.publish(requestId, activityId, userId, reservation.reservedAtMs());
+        } catch (AmqpException exception) {
+            // 发送异常时投递结果仍可能未知，保留预扣与原请求 ID，留待核对和补发。
+            LOGGER.warn("Claim publish failed, activityId={}, requestId={}, error={}",
                     activityId, requestId, exception.getClass().getSimpleName());
-            try {
-                decision = persistence.cancelFailedClaim(activityId, userId, requestId);
-            } catch (DataAccessException | TransactionException | IllegalStateException cancellationFailure) {
-                LOGGER.warn("Claim decision deferred, activityId={}, requestId={}, error={}",
-                        activityId, requestId, cancellationFailure.getClass().getSimpleName());
-                return new CouponGrabView(requestId, "PENDING");
-            }
         }
+        return new CouponGrabView(requestId, "PENDING");
+    }
 
-        CouponGrabView result;
+    /** MySQL 通过事务代理提交终态后才收尾 Redis，数据库事务失败交由消费者处理。 */
+    public void completeClaim(long activityId, long userId, String requestId) {
+        Decision decision = persistence.apply(activityId, userId, requestId);
         try {
-            result = outcome(decision);
+            finish(decision, outcome(decision));
         } catch (DataAccessException exception) {
-            return new CouponGrabView(requestId, "PENDING");
+            LOGGER.warn("Committed claim outcome deferred, activityId={}, requestId={}", activityId, requestId);
         }
-
-        finish(decision, result);
-        if ("ALREADY_CLAIMED".equals(decision.failureReason())) {
-            throw alreadyClaimed(result);
-        }
-        if ("DB_STOCK_EXHAUSTED".equals(decision.failureReason())) {
-            throw soldOut(result);
-        }
-        if ("FAILED".equals(result.status())) {
-            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "领取处理失败", result);
-        }
-        return result;
     }
 
     /** 排队记录按原请求 ID 核对 MySQL 终态，并在已有终态时补做 Redis 收尾。 */
@@ -234,10 +222,6 @@ public class CouponGrabService {
 
     private static ApiException alreadyClaimed(CouponGrabView outcome) {
         return new ApiException(HttpStatus.CONFLICT, "ALREADY_CLAIMED", "该用户已领取优惠券", outcome);
-    }
-
-    private static ApiException soldOut(CouponGrabView outcome) {
-        return new ApiException(HttpStatus.CONFLICT, "SOLD_OUT", "优惠券已抢完", outcome);
     }
 
     private static ApiException unavailable() {

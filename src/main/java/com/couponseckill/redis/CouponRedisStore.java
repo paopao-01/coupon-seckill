@@ -41,18 +41,39 @@ public class CouponRedisStore {
             throw new DataRetrievalFailureException("Redis reservation returned no result");
         }
         int separator = result.indexOf('|');
-        return separator < 0
-                ? new Reservation(result, requestId)
-                : new Reservation(result.substring(0, separator), result.substring(separator + 1));
+        if (result.startsWith("RESERVED|")) {
+            try {
+                return new Reservation("RESERVED", requestId, Long.parseLong(result.substring(separator + 1)));
+            } catch (NumberFormatException exception) {
+                throw new DataRetrievalFailureException("Invalid Redis reservation timestamp", exception);
+            }
+        }
+        return separator < 0 ? new Reservation(result, requestId, 0)
+                : new Reservation(result.substring(0, separator), result.substring(separator + 1), 0);
     }
 
     public CouponGrabView result(long activityId, long userId) {
+        StoredResult stored = readResult(activityId, userId);
+        return stored == null ? null : new CouponGrabView(stored.requestId(), stored.status(), stored.failureReason());
+    }
+
+    /** Redis 响应丢失时，只恢复本次调用实际持有的预扣及原始时间。 */
+    public Reservation recoverReservation(long activityId, long userId, String requestId) {
+        StoredResult stored = readResult(activityId, userId);
+        if (stored != null && requestId.equals(stored.requestId()) && "PENDING".equals(stored.status())
+                && stored.reservedAtMs() > 0) {
+            return new Reservation("RESERVED", requestId, stored.reservedAtMs());
+        }
+        return null;
+    }
+
+    private StoredResult readResult(long activityId, long userId) {
         String value = redis.opsForValue().get(resultKey(tag(activityId), userId));
         if (value == null) {
             return null;
         }
         try {
-            CouponGrabView result = json.readValue(value, CouponGrabView.class);
+            StoredResult result = json.readValue(value, StoredResult.class);
             if (result == null || result.requestId() == null || result.status() == null) {
                 throw new DataRetrievalFailureException("Incomplete coupon result in Redis");
             }
@@ -95,6 +116,9 @@ public class CouponRedisStore {
         return script;
     }
 
-    public record Reservation(String code, String requestId) {
+    public record Reservation(String code, String requestId, long reservedAtMs) {
+    }
+
+    private record StoredResult(String requestId, String status, String failureReason, long reservedAtMs) {
     }
 }

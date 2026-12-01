@@ -6,6 +6,7 @@ import com.couponseckill.mapper.ClaimDecisionMapper;
 import com.couponseckill.mapper.ClaimDecisionMapper.Decision;
 import com.couponseckill.mapper.CouponActivityMapper;
 import com.couponseckill.mapper.UserCouponMapper;
+import com.couponseckill.mq.CouponGrabPublisher;
 import com.couponseckill.redis.CouponRedisStore;
 import com.couponseckill.redis.CouponRedisStore.Reservation;
 import com.couponseckill.vo.CouponGrabView;
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.amqp.AmqpException;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpStatus;
 
@@ -31,11 +33,14 @@ class CouponGrabServiceTest {
 
     private static final GrabCouponRequest REQUEST = new GrabCouponRequest("42", "2001");
     private static final String REQUEST_ID = "536a8849-b69b-433b-80f9-c41ef496f6a9";
+    private static final long RESERVED_AT_MS = 1796436900000L;
 
     @Mock
     private CouponRedisStore redis;
     @Mock
     private CouponClaimPersistence persistence;
+    @Mock
+    private CouponGrabPublisher publisher;
     @Mock
     private CouponActivityMapper activities;
     @Mock
@@ -46,41 +51,39 @@ class CouponGrabServiceTest {
     private CouponGrabService service;
 
     @Test
-    void commitsMySqlBeforeFinalizingRedis() {
+    void publishesWithTheRedisTimestampWithoutWritingMySql() {
         reserve();
-        when(persistence.apply(eq(42L), eq(2001L), anyString())).thenAnswer(invocation ->
-                new Decision(invocation.getArgument(2), 42, 2001, "APPLIED", null));
 
         CouponGrabView result = service.grab(REQUEST);
 
-        assertThat(result.status()).isEqualTo("SUCCESS");
-        var order = inOrder(redis, persistence);
+        assertThat(result.status()).isEqualTo("PENDING");
+        var order = inOrder(redis, publisher);
         order.verify(redis).reserve(42, 2001, result.requestId());
-        order.verify(persistence).apply(42, 2001, result.requestId());
-        order.verify(redis).finish(42, 2001, result.requestId(), result);
+        order.verify(publisher).publish(result.requestId(), 42, 2001, RESERVED_AT_MS);
+        verifyNoInteractions(persistence);
     }
 
     @Test
     void rejectsSoldOutInRedisWithoutWritingMySql() {
-        when(redis.reserve(eq(42L), eq(2001L), anyString())).thenReturn(new Reservation("SOLD_OUT", REQUEST_ID));
+        when(redis.reserve(eq(42L), eq(2001L), anyString())).thenReturn(new Reservation("SOLD_OUT", REQUEST_ID, 0));
 
         assertThatExceptionOfType(ApiException.class).isThrownBy(() -> service.grab(REQUEST))
                 .satisfies(error -> assertThat(error.code()).isEqualTo("SOLD_OUT"));
-        verifyNoInteractions(persistence, activities, claims, decisions);
+        verifyNoInteractions(publisher, persistence, activities, claims, decisions);
     }
 
     @Test
     void reusesThePendingRequestIdWithoutStartingAnotherWrite() {
-        when(redis.reserve(eq(42L), eq(2001L), anyString())).thenReturn(new Reservation("PENDING", REQUEST_ID));
+        when(redis.reserve(eq(42L), eq(2001L), anyString())).thenReturn(new Reservation("PENDING", REQUEST_ID, 0));
 
         assertThat(service.grab(REQUEST)).isEqualTo(new CouponGrabView(REQUEST_ID, "PENDING"));
-        verifyNoInteractions(persistence);
+        verifyNoInteractions(publisher, persistence);
     }
 
     @Test
     void returnsTheOriginalSuccessAfterRedisDuplicateDetection() {
         when(redis.reserve(eq(42L), eq(2001L), anyString()))
-                .thenReturn(new Reservation("ALREADY_CLAIMED", REQUEST_ID));
+                .thenReturn(new Reservation("ALREADY_CLAIMED", REQUEST_ID, 0));
 
         assertThatExceptionOfType(ApiException.class).isThrownBy(() -> service.grab(REQUEST))
                 .satisfies(error -> {
@@ -88,41 +91,57 @@ class CouponGrabServiceTest {
                     assertThat(error.code()).isEqualTo("ALREADY_CLAIMED");
                     assertThat(error.data()).isEqualTo(new CouponGrabView(REQUEST_ID, "SUCCESS"));
                 });
-        verifyNoInteractions(persistence);
+        verifyNoInteractions(publisher, persistence);
     }
 
     @Test
     void finalizesFailureOnlyAfterCancellationIsCommitted() {
-        reserve();
-        when(persistence.apply(eq(42L), eq(2001L), anyString()))
-                .thenThrow(new DataAccessResourceFailureException("write failed"));
-        when(persistence.cancelFailedClaim(eq(42L), eq(2001L), anyString())).thenAnswer(invocation ->
-                new Decision(invocation.getArgument(2), 42, 2001, "CANCELLED", "PROCESSING_FAILED"));
+        when(persistence.apply(42, 2001, REQUEST_ID))
+                .thenReturn(new Decision(REQUEST_ID, 42, 2001, "CANCELLED", "DB_STOCK_EXHAUSTED"));
 
-        assertThatExceptionOfType(ApiException.class).isThrownBy(() -> service.grab(REQUEST))
-                .satisfies(error -> {
-                    CouponGrabView failed = (CouponGrabView) error.data();
-                    assertThat(failed.status()).isEqualTo("FAILED");
-                    assertThat(failed.failureReason()).isEqualTo("PROCESSING_FAILED");
-                    var order = inOrder(persistence, redis);
-                    order.verify(persistence).cancelFailedClaim(42, 2001, failed.requestId());
-                    order.verify(redis).finish(42, 2001, failed.requestId(), failed);
-                });
+        service.completeClaim(42, 2001, REQUEST_ID);
+
+        var order = inOrder(persistence, redis);
+        order.verify(persistence).apply(42, 2001, REQUEST_ID);
+        order.verify(redis).finish(42, 2001, REQUEST_ID, new CouponGrabView(REQUEST_ID, "FAILED", "DB_STOCK_EXHAUSTED"));
     }
 
     @Test
     void leavesTheReservationPendingWhenMySqlCannotDecide() {
-        reserve();
-        when(persistence.apply(eq(42L), eq(2001L), anyString()))
+        when(persistence.apply(42, 2001, REQUEST_ID))
                 .thenThrow(new DataAccessResourceFailureException("write failed"));
-        when(persistence.cancelFailedClaim(eq(42L), eq(2001L), anyString()))
-                .thenThrow(new DataAccessResourceFailureException("database unavailable"));
+
+        assertThatExceptionOfType(DataAccessResourceFailureException.class)
+                .isThrownBy(() -> service.completeClaim(42, 2001, REQUEST_ID));
+        verifyNoInteractions(redis);
+    }
+
+    @Test
+    void leavesTheReservationPendingWhenPublishFails() {
+        reserve();
+        org.mockito.Mockito.doThrow(new AmqpException("broker unavailable"))
+                .when(publisher).publish(anyString(), eq(42L), eq(2001L), eq(RESERVED_AT_MS));
 
         CouponGrabView result = service.grab(REQUEST);
 
         assertThat(result.status()).isEqualTo("PENDING");
         verify(redis).reserve(42, 2001, result.requestId());
         org.mockito.Mockito.verifyNoMoreInteractions(redis);
+        verifyNoInteractions(persistence);
+    }
+
+    @Test
+    void publishesTheOriginalReservationWhenRedisResponseIsLost() {
+        when(redis.reserve(eq(42L), eq(2001L), anyString()))
+                .thenThrow(new DataAccessResourceFailureException("response lost"));
+        when(redis.recoverReservation(eq(42L), eq(2001L), anyString())).thenAnswer(invocation ->
+                new Reservation("RESERVED", invocation.getArgument(2), RESERVED_AT_MS));
+
+        CouponGrabView result = service.grab(REQUEST);
+
+        assertThat(result.status()).isEqualTo("PENDING");
+        verify(publisher).publish(result.requestId(), 42, 2001, RESERVED_AT_MS);
+        verifyNoInteractions(persistence);
     }
 
     @Test
@@ -148,11 +167,11 @@ class CouponGrabServiceTest {
         assertThatExceptionOfType(ApiException.class)
                 .isThrownBy(() -> service.grab(new GrabCouponRequest("42", "9223372036854775808")))
                 .satisfies(error -> assertThat(error.code()).isEqualTo("INVALID_ARGUMENT"));
-        verifyNoInteractions(redis, persistence, activities, claims, decisions);
+        verifyNoInteractions(redis, publisher, persistence, activities, claims, decisions);
     }
 
     private void reserve() {
         when(redis.reserve(eq(42L), eq(2001L), anyString()))
-                .thenAnswer(invocation -> new Reservation("RESERVED", invocation.getArgument(2)));
+                .thenAnswer(invocation -> new Reservation("RESERVED", invocation.getArgument(2), RESERVED_AT_MS));
     }
 }
