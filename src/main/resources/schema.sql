@@ -11,6 +11,20 @@ CREATE TABLE IF NOT EXISTS coupon_activity (
     CONSTRAINT ck_coupon_activity_window CHECK (end_time > start_time)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- PROCESSING 只在决议事务内存在，库存和领取记录必须与终态一并提交。
+CREATE TABLE IF NOT EXISTS mq_consume_log (
+    message_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    activity_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    failure_reason VARCHAR(32),
+    create_time DATETIME(3) NOT NULL,
+    PRIMARY KEY (message_id),
+    KEY idx_consume_activity_user_time (activity_id, user_id, create_time, message_id),
+    CONSTRAINT fk_consume_activity FOREIGN KEY (activity_id) REFERENCES coupon_activity (id),
+    CONSTRAINT ck_consume_status CHECK (status IN ('PROCESSING', 'APPLIED', 'CANCELLED'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS coupon_stock (
     activity_id BIGINT NOT NULL,
     remain_stock INT NOT NULL,

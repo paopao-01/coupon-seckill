@@ -6,7 +6,9 @@ import com.couponseckill.entity.CouponActivity;
 import com.couponseckill.entity.CouponStock;
 import com.couponseckill.mapper.CouponActivityMapper;
 import com.couponseckill.mapper.CouponStockMapper;
+import com.couponseckill.redis.CouponRedisStore;
 import com.couponseckill.vo.ActivityView;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -19,6 +21,10 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -42,8 +48,18 @@ class ActivityServiceTest {
     private CouponActivityMapper activityMapper;
     @Mock
     private CouponStockMapper stockMapper;
+    @Mock
+    private CouponRedisStore redis;
+    @Mock
+    private PlatformTransactionManager transactionManager;
     @InjectMocks
     private ActivityService activityService;
+
+    @BeforeEach
+    void createTransactionStatus() {
+        when(transactionManager.getTransaction(any(TransactionDefinition.class)))
+                .thenReturn(new SimpleTransactionStatus());
+    }
 
     @Test
     void createsActivityAndInitialStockWithUtcTimes() {
@@ -51,6 +67,7 @@ class ActivityServiceTest {
         OffsetDateTime end = start.plusHours(2);
         returnGeneratedActivityId();
         when(stockMapper.insert(any(CouponStock.class))).thenReturn(1);
+        when(redis.warmUp(any(ActivityView.class))).thenReturn(true);
 
         ActivityView result = activityService.create(request(start, end));
 
@@ -59,9 +76,11 @@ class ActivityServiceTest {
 
         ArgumentCaptor<CouponActivity> activity = ArgumentCaptor.forClass(CouponActivity.class);
         ArgumentCaptor<CouponStock> stock = ArgumentCaptor.forClass(CouponStock.class);
-        InOrder writes = inOrder(activityMapper, stockMapper);
+        InOrder writes = inOrder(activityMapper, stockMapper, transactionManager, redis);
         writes.verify(activityMapper).insert(activity.capture());
         writes.verify(stockMapper).insert(stock.capture());
+        writes.verify(transactionManager).commit(any(SimpleTransactionStatus.class));
+        writes.verify(redis).warmUp(any(ActivityView.class));
         assertThat(activity.getValue())
                 .extracting("name", "totalStock", "startTime", "endTime")
                 .containsExactly("周末优惠券", 37,
@@ -81,6 +100,19 @@ class ActivityServiceTest {
         ActivityView result = activityService.create(request(now.minusHours(1), now.plusHours(1)));
 
         assertThat(result.status()).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void returnsCommittedActivityWhenRedisWarmUpFails() {
+        OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).plusDays(1);
+        returnGeneratedActivityId();
+        when(stockMapper.insert(any(CouponStock.class))).thenReturn(1);
+        when(redis.warmUp(any(ActivityView.class))).thenThrow(new DataAccessResourceFailureException("Redis unavailable"));
+
+        ActivityView result = activityService.create(request(start, start.plusHours(1)));
+
+        assertThat(result.activityId()).isEqualTo("42");
+        assertThat(result.ready()).isFalse();
     }
 
     @ParameterizedTest(name = "{0}")
