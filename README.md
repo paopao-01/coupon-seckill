@@ -53,36 +53,4 @@ $activity | ConvertTo-Json
 ```
 
 1. 确认健康检查为 `UP`、活动为 `ACTIVE` 且 `ready=true`。打开 [抢券页面](http://127.0.0.1:8080/index.html)，选中终端返回的 `Demo coupon` 活动，输入用户 ID `2001`，点击「立即抢券」。
-2. 页面显示排队并轮询至「领取成功」。同一用户再次抢券应提示已领取。切换为用户 `2002` 再抢，应提示售罄。
-3. 回到原 PowerShell 窗口，查询用户 `2001` 的结果并执行只读对账。预期领取状态为 `SUCCESS`，对账为 `CONSISTENT`，`claimed=1`，`dbRemaining`、`redisRemaining` 和 `pending` 均为 0。
-
-```powershell
-$id = $activity.activityId
-(Invoke-RestMethod "$base/api/coupons/result?activityId=$id&userId=2001").data | ConvertTo-Json
-$reconcileJson = @{ activityId = $id } | ConvertTo-Json -Compress
-(Invoke-RestMethod "$base/api/admin/reconcile" -Method Post -Headers $admin -ContentType 'application/json' -Body $reconcileJson).data | ConvertTo-Json
-```
-
-| 接口 | 说明 |
-| --- | --- |
-| `POST /api/activities` | 管理员创建活动并预热库存 |
-| `GET /api/activities` | 查询未结束活动，页面从此接口加载列表 |
-| `POST /api/coupons/grab` | 提交字符串字段 `activityId` 和 `userId`。受理返回 HTTP 202 |
-| `GET /api/coupons/result` | 按活动和用户查询 `PENDING`、`SUCCESS` 或 `FAILED` |
-| `POST /api/admin/reconcile` | 管理员检查或修复库存 |
-
-限流默认每实例 200 QPS、每用户跨活动每秒 5 次。启动前可通过 PowerShell 环境变量 `COUPON_RATE_QPS`、`COUPON_RATE_USER_MAX_REQUESTS` 和 `COUPON_RATE_USER_WINDOW_MS` 调整，两层超限均返回 `429 RATE_LIMITED`。
-
-## 对账与修复
-
-向 `POST /api/admin/reconcile` 提交 `{"activityId":"1001"}`，并用 `X-Admin-Token` 传入管理令牌。响应包含 MySQL 剩余库存、Redis 可抢库存、成功领取数和尚未落库的有效预扣数。检查口径为 MySQL 剩余库存等于 Redis 可抢库存加有效预扣数。
-
-在本地单实例维护窗口，可提交 `{"activityId":"1001","repair":true}` 执行修复。若返回 `DEFERRED`，可在依赖恢复且队列排空后再次调用。
-
-## 测试与验收
-
-```powershell
-mvn test
-```
-
-Mockito 和 MockMvc 测试可独立运行。
+2. 等待页面显示「领取成功」。同一用户再次抢券会提示已领取，切换为用户 `2002` 后会提示售罄。

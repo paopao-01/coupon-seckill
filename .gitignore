@@ -8,5 +8,5 @@
 /PRD.md
 /开发计划.md
 /docs/
-/benchmarks/**/*.md
-/benchmarks/evidence/
+/benchmarks/
+/src/test/
