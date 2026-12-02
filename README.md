@@ -1,6 +1,6 @@
 # Coupon Seckill
 
-基于 Spring Boot 的限量优惠券抢券项目。Redis Lua 原子预扣，RabbitMQ 排队，MySQL 事务确认领取结果。事务同时写入库存、领取记录和请求决议，重复投递同一请求只会扣一次库存。
+基于 Spring Boot 的限量优惠券抢券项目。演示环境以请求中的用户 ID 模拟身份，同一用户在每个活动限领一张。
 
 ## 本地运行
 
@@ -34,33 +34,50 @@ powershell -NoProfile -File .\scripts\start-dev.ps1 -Monitoring
 
 ## 验证抢券
 
-启动后打开 `/index.html`。准备一场处于活动窗口且 `ready=true` 的活动，在页面选择活动、填入演示用户 ID，点击「立即抢券」。页面会自动查询受理请求的结果，也可以用「查询结果」手动查看。
+应用启动后，在另一个 PowerShell 窗口执行下方命令。输入 `.env` 中的 `COUPON_ADMIN_TOKEN`，命令会创建一场现在可抢、库存为 1 的活动。若修改了 `APP_PORT`，请同步替换命令和页面地址中的 `8080`。
 
-默认限流为每个应用实例 200 QPS，每个用户跨活动每秒最多提交 5 次。启动前可通过 PowerShell 环境变量 `COUPON_RATE_QPS`、`COUPON_RATE_USER_MAX_REQUESTS` 和 `COUPON_RATE_USER_WINDOW_MS` 调整。两层超限均返回 `429 RATE_LIMITED`，响应消息区分接口限流与单用户限频。
+```powershell
+$base = 'http://127.0.0.1:8080'
+(Invoke-RestMethod "$base/actuator/health").status
+$secureToken = Read-Host 'COUPON_ADMIN_TOKEN' -AsSecureString
+$admin = @{ 'X-Admin-Token' = [System.Net.NetworkCredential]::new('', $secureToken).Password }
+$now = [DateTimeOffset]::UtcNow
+$activityJson = @{
+    name = "Demo coupon $(Get-Date -Format 'HHmmss')"
+    totalStock = 1
+    startTime = $now.AddMinutes(-1).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'")
+    endTime = $now.AddHours(1).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'")
+} | ConvertTo-Json -Compress
+$activity = (Invoke-RestMethod "$base/api/activities" -Method Post -Headers $admin -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($activityJson))).data
+$activity | ConvertTo-Json
+```
 
-1. 向 `POST /api/activities` 提交 `name`、`totalStock`、`startTime` 和 `endTime`，通过 `X-Admin-Token` 传入 `.env` 中的管理令牌。时间使用带时区的 ISO 8601 字符串。成功返回 `201`，记录 `data.activityId` 并确认 `data.ready=true`。
-2. 在活动窗口内调用 `POST /api/coupons/grab`，例如提交 `{"activityId":"1001","userId":"2001"}`。受理后返回 `202`、`PENDING` 和 `requestId`。
-3. 使用相同活动与用户调用 `GET /api/coupons/result?activityId=1001&userId=2001`，轮询至 `SUCCESS` 或 `FAILED`。成功后再次抢券会返回 `409 ALREADY_CLAIMED`。
+1. 确认健康检查为 `UP`、活动为 `ACTIVE` 且 `ready=true`。打开 [抢券页面](http://127.0.0.1:8080/index.html)，选中终端返回的 `Demo coupon` 活动，输入用户 ID `2001`，点击「立即抢券」。
+2. 页面显示排队并轮询至「领取成功」。同一用户再次抢券应提示已领取。切换为用户 `2002` 再抢，应提示售罄。
+3. 回到原 PowerShell 窗口，查询用户 `2001` 的结果并执行只读对账。预期领取状态为 `SUCCESS`，对账为 `CONSISTENT`，`claimed=1`，`dbRemaining`、`redisRemaining` 和 `pending` 均为 0。
 
-抢券受理后异步跟踪 RabbitMQ 投递确认。发送失败立即重试一次，随后由定时任务按原请求 ID 有限补发。消费者提交 MySQL 终态后用 Lua 收尾，再确认消息。消费重试用尽后转入死信队列，由死信消费者核对并完成取消。无法确认身份的消息保存在 `coupon.grab.quarantine`。
+```powershell
+$id = $activity.activityId
+(Invoke-RestMethod "$base/api/coupons/result?activityId=$id&userId=2001").data | ConvertTo-Json
+$reconcileJson = @{ activityId = $id } | ConvertTo-Json -Compress
+(Invoke-RestMethod "$base/api/admin/reconcile" -Method Post -Headers $admin -ContentType 'application/json' -Body $reconcileJson).data | ConvertTo-Json
+```
+
+| 接口 | 说明 |
+| --- | --- |
+| `POST /api/activities` | 管理员创建活动并预热库存 |
+| `GET /api/activities` | 查询未结束活动，页面从此接口加载列表 |
+| `POST /api/coupons/grab` | 提交字符串字段 `activityId` 和 `userId`。受理返回 HTTP 202 |
+| `GET /api/coupons/result` | 按活动和用户查询 `PENDING`、`SUCCESS` 或 `FAILED` |
+| `POST /api/admin/reconcile` | 管理员检查或修复库存 |
+
+限流默认每实例 200 QPS、每用户跨活动每秒 5 次。启动前可通过 PowerShell 环境变量 `COUPON_RATE_QPS`、`COUPON_RATE_USER_MAX_REQUESTS` 和 `COUPON_RATE_USER_WINDOW_MS` 调整，两层超限均返回 `429 RATE_LIMITED`。
 
 ## 对账与修复
 
 向 `POST /api/admin/reconcile` 提交 `{"activityId":"1001"}`，并用 `X-Admin-Token` 传入管理令牌。响应包含 MySQL 剩余库存、Redis 可抢库存、成功领取数和尚未落库的有效预扣数。检查口径为 MySQL 剩余库存等于 Redis 可抢库存加有效预扣数。
 
-在本地单实例的维护窗口内，可提交 `{"activityId":"1001","repair":true}`。接口先收尾已有终态。需要重建时会关闭该活动的抢券入口，短暂暂停本实例的抢券和死信消费者，确认队列、投递与待确认项已收敛后，以 MySQL 为准重建并复核。若检查无法通过，返回 `DEFERRED`。若活动已经关闸，依赖恢复且队列排空后可再次调用修复。
-
-| 配置项（前缀 `coupon.reliability.`） | 默认值 |
-| --- | ---: |
-| `confirm-timeout-ms` | 3000 |
-| `resend-interval-ms` | 10000 |
-| `publish-window-ms` | 120000 |
-| `publish-attempts`（含首次） | 6 |
-| `consume-attempts`（含首次） | 3 |
-| `retry-delay-ms` | 250 |
-| `recovery-delay-ms` | 1000 |
-| `reconcile-delay-ms` | 60000 |
-| `batch-size` | 100 |
+在本地单实例维护窗口，可提交 `{"activityId":"1001","repair":true}` 执行修复。若返回 `DEFERRED`，可在依赖恢复且队列排空后再次调用。
 
 ## 测试与验收
 
@@ -68,4 +85,4 @@ powershell -NoProfile -File .\scripts\start-dev.ps1 -Monitoring
 mvn test
 ```
 
-Mockito 和 MockMvc 测试可以独立运行。历史并发数据见[阶段 1 MySQL 基线](benchmarks/phase1-load-test.md)和[阶段 2 Redis 对比](benchmarks/phase2-load-test.md)，异步链路见[阶段 3 消息验收](benchmarks/phase3-mq-verification.md)，限流与页面验证见[阶段 4 验收](benchmarks/phase4-rate-limit.md)，故障恢复见[阶段 5 验收](benchmarks/phase5-reliability.md)，监控实测见[阶段 6 演练](benchmarks/phase6-observability.md)。
+Mockito 和 MockMvc 测试可独立运行。

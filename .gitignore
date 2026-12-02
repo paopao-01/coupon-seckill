@@ -2,3 +2,11 @@
 /.env
 /.idea/
 /src/main/resources/application.yaml
+
+# 本地开发文档和验收资料
+/AGENTS.md
+/PRD.md
+/开发计划.md
+/docs/
+/benchmarks/**/*.md
+/benchmarks/evidence/
