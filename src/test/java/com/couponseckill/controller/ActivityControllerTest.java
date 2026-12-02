@@ -18,9 +18,11 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.time.Instant;
+import java.util.List;
 
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -66,6 +68,35 @@ class ActivityControllerTest {
                 .andExpect(jsonPath("$.data.totalStock").value(37))
                 .andExpect(jsonPath("$.data.status").value("NOT_STARTED"))
                 .andExpect(jsonPath("$.data.ready").value(true));
+    }
+
+    @Test
+    void listsActivitiesWithoutAdminTokenUsingTheDefaultLimit() throws Exception {
+        when(activityService.list(50)).thenReturn(List.of(new ActivityView("9223372036854775807",
+                "周末优惠券", 37, Instant.parse(START), Instant.parse(END), "NOT_STARTED", false)));
+
+        mvc.perform(get(CREATE_ACTIVITY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].activityId").value("9223372036854775807"))
+                .andExpect(jsonPath("$.data[0].ready").value(false));
+    }
+
+    @Test
+    void acceptsTheMaximumListLimit() throws Exception {
+        when(activityService.list(100)).thenReturn(List.of());
+
+        mvc.perform(get(CREATE_ACTIVITY).param("limit", "100"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "0", "101", "1.5", "invalid"})
+    void rejectsInvalidListLimits(String limit) throws Exception {
+        mvc.perform(get(CREATE_ACTIVITY).param("limit", limit))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_ARGUMENT"));
+        verifyNoInteractions(activityService);
     }
 
     @Test

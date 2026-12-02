@@ -6,6 +6,7 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 public interface CouponActivityMapper extends BaseMapper<CouponActivity> {
 
@@ -13,6 +14,18 @@ public interface CouponActivityMapper extends BaseMapper<CouponActivity> {
     @Select("SELECT start_time, end_time FROM coupon_activity WHERE id = #{activityId}")
     ActivityWindow findWindow(@Param("activityId") long activityId);
 
+    @Select("""
+            SELECT id, name, total_stock, start_time, end_time
+            FROM coupon_activity
+            WHERE end_time > #{now}
+            ORDER BY start_time, id
+            LIMIT #{limit}
+            """)
+    List<ActivitySummary> findUnended(@Param("now") LocalDateTime now, @Param("limit") int limit);
+
     record ActivityWindow(LocalDateTime startTime, LocalDateTime endTime) {
+    }
+
+    record ActivitySummary(long id, String name, int totalStock, LocalDateTime startTime, LocalDateTime endTime) {
     }
 }

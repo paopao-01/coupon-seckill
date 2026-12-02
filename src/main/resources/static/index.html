@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>优惠券抢领</title>
+    <style>
+        :root {
+            color-scheme: light;
+            font-family: system-ui, "Microsoft YaHei", sans-serif;
+            color: #172f2b;
+            background: #eaf0e9;
+        }
+        * { box-sizing: border-box; }
+        body { margin: 0; padding: clamp(24px, 7vw, 88px) 18px; }
+        main {
+            max-width: 640px;
+            margin: auto;
+            border: 1px solid #d3ded2;
+            border-radius: 22px;
+            overflow: hidden;
+            background: #fffefa;
+            box-shadow: 0 20px 50px #19322512;
+        }
+        header {
+            padding: 34px clamp(22px, 6vw, 44px);
+            background: #16463c;
+            color: #f6f7e9;
+            border-bottom: 5px solid #fdcd80;
+        }
+        h1 { margin: 0; font-size: clamp(28px, 5vw, 42px); letter-spacing: .05em; }
+        form { padding: clamp(22px, 6vw, 44px); }
+        label { display: block; margin-bottom: 8px; font-size: 15px; font-weight: 650; }
+        .choice, .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+        .choice select { flex: 1 1 210px; min-width: 0; }
+        input, select, button {
+            min-height: 46px;
+            border: 1px solid #aebfb4;
+            border-radius: 9px;
+            background: #fffefa;
+            color: inherit;
+            font: inherit;
+            padding: 9px 13px;
+        }
+        input { width: 100%; }
+        button { cursor: pointer; font-weight: 650; }
+        button:disabled, select:disabled { opacity: .58; cursor: default; }
+        :focus-visible { outline: 3px solid #277863; outline-offset: 3px; }
+        .primary { flex: 1 1 130px; background: #16463c; border-color: #16463c; color: white; }
+        .actions { margin-top: 24px; }
+        .details { margin: 10px 0 24px; min-height: 1.4em; font-size: 14px; color: #455951; }
+        #feedback {
+            margin-top: 24px;
+            padding: 14px 16px;
+            border-radius: 9px;
+            background: #eef4ed;
+            line-height: 1.55;
+            overflow-wrap: anywhere;
+        }
+        #feedback[data-tone="error"] { background: #fff1df; color: #713e16; }
+        #feedback[data-tone="success"] { background: #e6f4e3; color: #1d5730; }
+        #request-id { display: block; margin-top: 4px; font-size: 13px; }
+        #request-id:empty { display: none; }
+    </style>
+    <script defer src="coupon.js"></script>
+</head>
+<body>
+<main>
+    <header><h1>优惠券抢领</h1></header>
+    <form id="grab-form">
+        <label for="activity">优惠券活动</label>
+        <div class="choice">
+            <select id="activity" aria-describedby="activity-details" required disabled>
+                <option value="">正在加载活动…</option>
+            </select>
+            <button type="button" id="refresh">刷新活动</button>
+        </div>
+        <p id="activity-details" class="details" aria-live="polite"></p>
+
+        <label for="user-id">演示用户 ID</label>
+        <input id="user-id" type="text" inputmode="numeric" pattern="[1-9][0-9]{0,18}"
+               maxlength="19" placeholder="输入正整数" required>
+
+        <div class="actions">
+            <button type="submit" class="primary" id="grab" disabled>立即抢券</button>
+            <button type="button" id="query" disabled>查询结果</button>
+        </div>
+        <div id="feedback" role="status" aria-atomic="true">
+            <strong id="message">请选择活动并输入用户 ID</strong>
+            <span id="request-id"></span>
+        </div>
+    </form>
+</main>
+</body>
+</html>

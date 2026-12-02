@@ -1,5 +1,6 @@
 package com.couponseckill.service;
 
+import com.alibaba.csp.sentinel.Entry;
 import com.couponseckill.common.ApiException;
 import com.couponseckill.dto.GrabCouponRequest;
 import com.couponseckill.mapper.ClaimDecisionMapper;
@@ -23,7 +24,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -47,20 +50,53 @@ class CouponGrabServiceTest {
     private UserCouponMapper claims;
     @Mock
     private ClaimDecisionMapper decisions;
+    @Mock
+    private CouponGrabRateLimiter rateLimiter;
     @InjectMocks
     private CouponGrabService service;
 
     @Test
     void publishesWithTheRedisTimestampWithoutWritingMySql() {
         reserve();
+        Entry entry = mock(Entry.class);
+        when(rateLimiter.enter()).thenReturn(entry);
 
         CouponGrabView result = service.grab(REQUEST);
 
         assertThat(result.status()).isEqualTo("PENDING");
-        var order = inOrder(redis, publisher);
+        var order = inOrder(rateLimiter, redis, publisher, entry);
+        order.verify(rateLimiter).enter();
+        order.verify(rateLimiter).checkUser(2001);
         order.verify(redis).reserve(42, 2001, result.requestId());
         order.verify(publisher).publish(result.requestId(), 42, 2001, RESERVED_AT_MS);
+        order.verify(entry).close();
         verifyNoInteractions(persistence);
+    }
+
+    @Test
+    void skipsTheUserCounterAndReservationWhenSentinelBlocks() {
+        when(rateLimiter.enter()).thenThrow(new ApiException(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED", "QPS"));
+
+        assertThatExceptionOfType(ApiException.class).isThrownBy(() -> service.grab(REQUEST))
+                .satisfies(error -> assertThat(error.code()).isEqualTo("RATE_LIMITED"));
+
+        verify(rateLimiter).enter();
+        org.mockito.Mockito.verifyNoMoreInteractions(rateLimiter);
+        verifyNoInteractions(redis, publisher, persistence);
+    }
+
+    @Test
+    void closesTheSentinelEntryAndSkipsReservationWhenTheUserIsLimited() {
+        Entry entry = mock(Entry.class);
+        when(rateLimiter.enter()).thenReturn(entry);
+        doThrow(new ApiException(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED", "用户限频"))
+                .when(rateLimiter).checkUser(2001);
+
+        assertThatExceptionOfType(ApiException.class).isThrownBy(() -> service.grab(REQUEST))
+                .satisfies(error -> assertThat(error.status()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS));
+
+        verify(entry).close();
+        verifyNoInteractions(redis, publisher, persistence);
     }
 
     @Test
@@ -160,6 +196,7 @@ class CouponGrabServiceTest {
         when(claims.findRequestId(42, 2001)).thenReturn(REQUEST_ID);
 
         assertThat(service.result(REQUEST)).isEqualTo(new CouponGrabView(REQUEST_ID, "SUCCESS"));
+        verifyNoInteractions(rateLimiter);
     }
 
     @Test
@@ -167,7 +204,7 @@ class CouponGrabServiceTest {
         assertThatExceptionOfType(ApiException.class)
                 .isThrownBy(() -> service.grab(new GrabCouponRequest("42", "9223372036854775808")))
                 .satisfies(error -> assertThat(error.code()).isEqualTo("INVALID_ARGUMENT"));
-        verifyNoInteractions(redis, publisher, persistence, activities, claims, decisions);
+        verifyNoInteractions(rateLimiter, redis, publisher, persistence, activities, claims, decisions);
     }
 
     private void reserve() {

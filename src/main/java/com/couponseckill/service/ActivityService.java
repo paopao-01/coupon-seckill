@@ -5,6 +5,7 @@ import com.couponseckill.dto.CreateActivityRequest;
 import com.couponseckill.entity.CouponActivity;
 import com.couponseckill.entity.CouponStock;
 import com.couponseckill.mapper.CouponActivityMapper;
+import com.couponseckill.mapper.CouponActivityMapper.ActivitySummary;
 import com.couponseckill.mapper.CouponStockMapper;
 import com.couponseckill.redis.CouponRedisStore;
 import com.couponseckill.vo.ActivityView;
@@ -23,6 +24,8 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Set;
 
 @Service
 public class ActivityService {
@@ -56,6 +59,23 @@ public class ActivityService {
         }
         return new ActivityView(activity.activityId(), activity.name(), activity.totalStock(), activity.startTime(),
                 activity.endTime(), activity.status(), ready);
+    }
+
+    public List<ActivityView> list(int limit) {
+        // 在同一 UTC 毫秒时间点筛选未结束活动、计算活动状态。
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
+        List<ActivitySummary> activities = activityMapper.findUnended(now, limit);
+        Set<Long> ready;
+        try {
+            ready = redis.readyActivityIds(activities.stream().map(ActivitySummary::id).toList());
+        } catch (DataAccessException exception) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "活动就绪状态暂时不可用");
+        }
+        return activities.stream()
+                .map(activity -> new ActivityView(Long.toString(activity.id()), activity.name(), activity.totalStock(),
+                        activity.startTime().toInstant(ZoneOffset.UTC), activity.endTime().toInstant(ZoneOffset.UTC),
+                        now.isBefore(activity.startTime()) ? "NOT_STARTED" : "ACTIVE", ready.contains(activity.id())))
+                .toList();
     }
 
     private ActivityView insertActivity(CreateActivityRequest request) {

@@ -1,5 +1,6 @@
 package com.couponseckill.service;
 
+import com.alibaba.csp.sentinel.Entry;
 import com.couponseckill.common.ApiException;
 import com.couponseckill.dto.GrabCouponRequest;
 import com.couponseckill.mapper.ClaimDecisionMapper;
@@ -34,22 +35,32 @@ public class CouponGrabService {
     private final CouponActivityMapper activities;
     private final UserCouponMapper claims;
     private final ClaimDecisionMapper decisions;
+    private final CouponGrabRateLimiter rateLimiter;
 
     public CouponGrabService(CouponRedisStore redis, CouponClaimPersistence persistence,
                              CouponGrabPublisher publisher,
-                             CouponActivityMapper activities, UserCouponMapper claims, ClaimDecisionMapper decisions) {
+                             CouponActivityMapper activities, UserCouponMapper claims, ClaimDecisionMapper decisions,
+                             CouponGrabRateLimiter rateLimiter) {
         this.redis = redis;
         this.persistence = persistence;
         this.publisher = publisher;
         this.activities = activities;
         this.claims = claims;
         this.decisions = decisions;
+        this.rateLimiter = rateLimiter;
     }
 
     /** Redis 预扣后发起投递，返回原请求 ID 供调用方查询终态。 */
     public CouponGrabView grab(GrabCouponRequest request) {
         long activityId = parseId(request.activityId());
         long userId = parseId(request.userId());
+        try (Entry entry = rateLimiter.enter()) {
+            rateLimiter.checkUser(userId);
+            return reserveAndPublish(activityId, userId);
+        }
+    }
+
+    private CouponGrabView reserveAndPublish(long activityId, long userId) {
         String requestId = UUID.randomUUID().toString();
         Reservation reservation;
         try {
