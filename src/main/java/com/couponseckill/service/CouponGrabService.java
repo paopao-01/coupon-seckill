@@ -104,12 +104,29 @@ public class CouponGrabService {
 
     /** MySQL 通过事务代理提交终态后才收尾 Redis，数据库事务失败交由消费者处理。 */
     public void completeClaim(long activityId, long userId, String requestId) {
-        Decision decision = persistence.apply(activityId, userId, requestId);
+        finishDecision(persistence.apply(activityId, userId, requestId));
+    }
+
+    /** 已提交的决议可重复收尾。Redis 暂时不可用时继续保留待确认项。 */
+    public boolean finishDecision(Decision decision) {
         try {
-            finish(decision, outcome(decision));
+            return finish(decision, outcome(decision));
         } catch (DataAccessException exception) {
-            LOGGER.warn("Committed claim outcome deferred, activityId={}, requestId={}", activityId, requestId);
+            LOGGER.warn("Claim outcome lookup deferred, activityId={}, requestId={}", decision.activityId(), decision.requestId());
+            return false;
         }
+    }
+
+    private boolean finish(Decision decision, CouponGrabView result) {
+        try {
+            if (redis.finish(decision.activityId(), decision.userId(), decision.requestId(), result)) {
+                return true;
+            }
+        } catch (DataAccessException exception) {
+            LOGGER.debug("Redis finalization unavailable for requestId={}", decision.requestId());
+        }
+        LOGGER.warn("Redis finalization deferred, activityId={}, requestId={}", decision.activityId(), decision.requestId());
+        return false;
     }
 
     /** 排队记录按原请求 ID 核对 MySQL 终态，并在已有终态时补做 Redis 收尾。 */
@@ -183,17 +200,6 @@ public class CouponGrabService {
             return success(winner);
         }
         return new CouponGrabView(decision.requestId(), "FAILED", decision.failureReason());
-    }
-
-    private void finish(Decision decision, CouponGrabView result) {
-        try {
-            if (redis.finish(decision.activityId(), decision.userId(), decision.requestId(), result)) {
-                return;
-            }
-        } catch (DataAccessException exception) {
-            LOGGER.debug("Redis finalization unavailable for requestId={}", decision.requestId());
-        }
-        LOGGER.warn("Redis finalization deferred, activityId={}, requestId={}", decision.activityId(), decision.requestId());
     }
 
     private ApiException activityNotReady(long activityId) {

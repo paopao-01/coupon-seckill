@@ -1,5 +1,6 @@
 package com.couponseckill.controller;
 
+import com.couponseckill.common.AdminToken;
 import com.couponseckill.common.ApiExceptionHandler;
 import com.couponseckill.dto.CreateActivityRequest;
 import com.couponseckill.service.ActivityService;
@@ -48,7 +49,7 @@ class ActivityControllerTest {
 
     @BeforeEach
     void createMockMvc() {
-        mvc = MockMvcBuilders.standaloneSetup(new ActivityController(activityService, "test-admin"))
+        mvc = MockMvcBuilders.standaloneSetup(new ActivityController(activityService, new AdminToken("test-admin")))
                 .setControllerAdvice(new ApiExceptionHandler())
                 .build();
     }

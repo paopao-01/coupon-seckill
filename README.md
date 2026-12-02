@@ -30,7 +30,25 @@ powershell -NoProfile -File .\scripts\start-dev.ps1
 2. 在活动窗口内调用 `POST /api/coupons/grab`，例如提交 `{"activityId":"1001","userId":"2001"}`。受理后返回 `202`、`PENDING` 和 `requestId`。
 3. 使用相同活动与用户调用 `GET /api/coupons/result?activityId=1001&userId=2001`，轮询至 `SUCCESS` 或 `FAILED`。成功后再次抢券会返回 `409 ALREADY_CLAIMED`。
 
-消费者在 MySQL 确认终态后尝试用 Lua 收尾，再向 RabbitMQ 确认。事务失败或消息不合法时进入死信队列，未裁决的预扣保持 `PENDING`。投递确认、重试和自动补偿安排在阶段 5。
+抢券受理后异步跟踪 RabbitMQ 投递确认。发送失败立即重试一次，随后由定时任务按原请求 ID 有限补发。消费者提交 MySQL 终态后用 Lua 收尾，再确认消息。消费重试用尽后转入死信队列，由死信消费者核对并完成取消。无法确认身份的消息保存在 `coupon.grab.quarantine`。
+
+## 对账与修复
+
+向 `POST /api/admin/reconcile` 提交 `{"activityId":"1001"}`，并用 `X-Admin-Token` 传入管理令牌。响应包含 MySQL 剩余库存、Redis 可抢库存、成功领取数和尚未落库的有效预扣数。检查口径为 MySQL 剩余库存等于 Redis 可抢库存加有效预扣数。
+
+在本地单实例的维护窗口内，可提交 `{"activityId":"1001","repair":true}`。接口先收尾已有终态。需要重建时会关闭该活动的抢券入口，短暂暂停本实例的抢券和死信消费者，确认队列、投递与待确认项已收敛后，以 MySQL 为准重建并复核。若检查无法通过，返回 `DEFERRED`。若活动已经关闸，依赖恢复且队列排空后可再次调用修复。
+
+| 配置项（前缀 `coupon.reliability.`） | 默认值 |
+| --- | ---: |
+| `confirm-timeout-ms` | 3000 |
+| `resend-interval-ms` | 10000 |
+| `publish-window-ms` | 120000 |
+| `publish-attempts`（含首次） | 6 |
+| `consume-attempts`（含首次） | 3 |
+| `retry-delay-ms` | 250 |
+| `recovery-delay-ms` | 1000 |
+| `reconcile-delay-ms` | 60000 |
+| `batch-size` | 100 |
 
 ## 测试与验收
 
@@ -38,4 +56,4 @@ powershell -NoProfile -File .\scripts\start-dev.ps1
 mvn test
 ```
 
-Mockito 和 MockMvc 测试可以独立运行。历史并发数据见[阶段 1 MySQL 基线](benchmarks/phase1-load-test.md)和[阶段 2 Redis 对比](benchmarks/phase2-load-test.md)，异步链路见[阶段 3 消息验收](benchmarks/phase3-mq-verification.md)，限流与页面验证见[阶段 4 验收](benchmarks/phase4-rate-limit.md)。
+Mockito 和 MockMvc 测试可以独立运行。历史并发数据见[阶段 1 MySQL 基线](benchmarks/phase1-load-test.md)和[阶段 2 Redis 对比](benchmarks/phase2-load-test.md)，异步链路见[阶段 3 消息验收](benchmarks/phase3-mq-verification.md)，限流与页面验证见[阶段 4 验收](benchmarks/phase4-rate-limit.md)，故障恢复见[阶段 5 验收](benchmarks/phase5-reliability.md)。

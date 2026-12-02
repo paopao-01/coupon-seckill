@@ -6,6 +6,7 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 public interface ClaimDecisionMapper {
 
@@ -24,6 +25,15 @@ public interface ClaimDecisionMapper {
 
     @Select("SELECT " + COLUMNS + " FROM mq_consume_log WHERE message_id = #{requestId}")
     Decision find(@Param("requestId") String requestId);
+
+    @Select("""
+            <script>
+            SELECT message_id, activity_id, user_id, status, failure_reason FROM mq_consume_log
+            WHERE message_id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            </script>
+            """)
+    List<Decision> findBatch(@Param("ids") List<String> ids);
 
     @Select("SELECT " + COLUMNS + """
              FROM mq_consume_log WHERE activity_id = #{activityId} AND user_id = #{userId} AND status = 'CANCELLED'

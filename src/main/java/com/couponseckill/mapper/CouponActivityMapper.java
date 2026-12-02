@@ -23,6 +23,9 @@ public interface CouponActivityMapper extends BaseMapper<CouponActivity> {
             """)
     List<ActivitySummary> findUnended(@Param("now") LocalDateTime now, @Param("limit") int limit);
 
+    @Select("SELECT id FROM coupon_activity WHERE id > #{afterId} ORDER BY id LIMIT #{limit}")
+    List<Long> scanIds(@Param("afterId") long afterId, @Param("limit") int limit);
+
     record ActivityWindow(LocalDateTime startTime, LocalDateTime endTime) {
     }
 
