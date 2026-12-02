@@ -24,10 +24,7 @@ public class CouponGrabController {
     @PostMapping("/api/coupons/grab")
     public ResponseEntity<ApiResponse<CouponGrabView>> grab(@Valid @RequestBody GrabCouponRequest request) {
         CouponGrabView result = couponGrabService.grab(request);
-        if ("PENDING".equals(result.status())) {
-            return ResponseEntity.accepted().body(new ApiResponse<>("ACCEPTED", "请求已受理，请查询领取结果", result));
-        }
-        return ResponseEntity.ok(new ApiResponse<>("OK", "领取成功", result));
+        return ResponseEntity.accepted().body(new ApiResponse<>("ACCEPTED", "请求已受理，请查询领取结果", result));
     }
 
     @GetMapping("/api/coupons/result")

@@ -52,23 +52,19 @@ public class CouponClaimPersistence {
         return complete(decision, APPLIED, null);
     }
 
-    /** 在新事务重取同一决议锁，已提交的成功优先于随后到来的取消。 */
+    /** 与消费共用请求决议锁。消费已经提交时复用成功终态，取消不会扣 MySQL 库存。 */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public Decision cancelFailedClaim(long activityId, long userId, String requestId) {
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
-        Decision decision = lockDecision(activityId, userId, requestId, now);
-        if (!PROCESSING.equals(decision.status())) {
-            return decision;
-        }
-        String reason = claims.findRequestId(activityId, userId) == null ? "PROCESSING_FAILED" : "ALREADY_CLAIMED";
-        return complete(decision, CANCELLED, reason);
+    public Decision cancel(long activityId, long userId, String requestId, String reason) {
+        Decision decision = lockDecision(activityId, userId, requestId,
+                LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS));
+        return PROCESSING.equals(decision.status()) ? complete(decision, CANCELLED, reason) : decision;
     }
 
     private Decision lockDecision(long activityId, long userId, String requestId, LocalDateTime now) {
         decisions.lockOrInsert(requestId, activityId, userId, now);
         Decision decision = decisions.lock(requestId);
         if (decision == null || decision.activityId() != activityId || decision.userId() != userId) {
-            throw new IllegalStateException("Claim decision identity mismatch: " + requestId);
+            throw new IllegalArgumentException("Claim decision identity mismatch: " + requestId);
         }
         return decision;
     }

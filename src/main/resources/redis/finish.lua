@@ -15,7 +15,8 @@ if current.status ~= 'PENDING' or current.requestId ~= request then
 end
 
 local item = request .. ':' .. user
-if redis.call('TYPE', KEYS[1]).ok ~= 'hash' or redis.call('HGET', KEYS[1], 'ready') ~= '1'
+-- 关闸只禁止新预扣，已有终态仍需收尾以排空待确认项。
+if redis.call('TYPE', KEYS[1]).ok ~= 'hash'
     or redis.call('TYPE', KEYS[2]).ok ~= 'string' or redis.call('TYPE', KEYS[3]).ok ~= 'set'
     or redis.call('TYPE', KEYS[5]).ok ~= 'zset'
     or redis.call('SISMEMBER', KEYS[3], user) ~= 1 or not redis.call('ZSCORE', KEYS[5], item) then

@@ -10,9 +10,13 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.PropertySource;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 @SpringBootApplication
 @MapperScan("com.couponseckill.mapper")
+@EnableScheduling
+@PropertySource("classpath:coupon-monitoring.properties")
 public class CouponSeckillApplication {
 
     public static void main(String[] args) {

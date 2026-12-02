@@ -1,0 +1,56 @@
+# 和 compose.yaml 一起使用。应用运行在 Docker Desktop 宿主机。
+services:
+  rabbitmq:
+    configs:
+      - source: rabbitmq-plugins
+        target: /etc/rabbitmq/enabled_plugins
+
+  prometheus:
+    image: prom/prometheus:v3.13.5
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-19090}:9090"
+    configs:
+      - source: prometheus-config
+        target: /etc/prometheus/prometheus.yml
+    volumes:
+      - prometheus-data:/prometheus
+
+  grafana:
+    image: grafana/grafana:13.2.1
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-13000}:3000"
+    environment:
+      # 本地演示使用匿名只读访问，无需初始化管理员或设置共享密码。
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+
+configs:
+  rabbitmq-plugins:
+    content: |
+      [rabbitmq_management,rabbitmq_prometheus].
+  prometheus-config:
+    content: |
+      global:
+        scrape_interval: 5s
+        scrape_timeout: 3s
+      scrape_configs:
+        - job_name: coupon-app
+          metrics_path: /actuator/prometheus
+          static_configs:
+            - targets: ["host.docker.internal:${APP_PORT:-8080}"]
+        - job_name: rabbitmq
+          metrics_path: /metrics/detailed
+          params:
+            family: [queue_coarse_metrics]
+          static_configs:
+            - targets: ["rabbitmq:15692"]
+
+volumes:
+  prometheus-data:
+  grafana-data:
