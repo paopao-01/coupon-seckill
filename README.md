@@ -20,6 +20,18 @@ powershell -NoProfile -File .\scripts\start-dev.ps1
 | Redis | 7.2 | `16379` |
 | RabbitMQ | 4.2.9 | AMQP `15673`，管理界面 `15674` |
 
+## 本地监控
+
+在 Docker Desktop 环境中，加上 `-Monitoring` 可同时启动 Prometheus 和 Grafana。监控配置使用 Compose 的内联配置，要求 Docker Compose 2.23.1 或更新版本。[Docker Compose 配置参考](https://docs.docker.com/reference/compose-file/configs/)
+
+```powershell
+powershell -NoProfile -File .\scripts\start-dev.ps1 -Monitoring
+```
+
+监控模式在 `/actuator/prometheus` 暴露应用指标。Prometheus 在本机 `19090` 端口提供查询，Grafana 在 `13000` 端口以本机只读模式自动加载「优惠券抢领监控」面板。它展示抢券 QPS、P95/P99、各队列待投递与未确认数，以及采集状态。需要改端口时在 `.env` 设置 `PROMETHEUS_PORT` 和 `GRAFANA_PORT`。Prometheus 使用同一份 `APP_PORT` 配置定位宿主机应用。
+
+结束时用 `Ctrl+C` 停止应用，运行 `docker compose -f compose.yaml -f compose.monitoring.yaml stop` 停止容器。监控数据保留在 Compose 数据卷。
+
 ## 验证抢券
 
 启动后打开 `/index.html`。准备一场处于活动窗口且 `ready=true` 的活动，在页面选择活动、填入演示用户 ID，点击「立即抢券」。页面会自动查询受理请求的结果，也可以用「查询结果」手动查看。
@@ -56,4 +68,4 @@ powershell -NoProfile -File .\scripts\start-dev.ps1
 mvn test
 ```
 
-Mockito 和 MockMvc 测试可以独立运行。历史并发数据见[阶段 1 MySQL 基线](benchmarks/phase1-load-test.md)和[阶段 2 Redis 对比](benchmarks/phase2-load-test.md)，异步链路见[阶段 3 消息验收](benchmarks/phase3-mq-verification.md)，限流与页面验证见[阶段 4 验收](benchmarks/phase4-rate-limit.md)，故障恢复见[阶段 5 验收](benchmarks/phase5-reliability.md)。
+Mockito 和 MockMvc 测试可以独立运行。历史并发数据见[阶段 1 MySQL 基线](benchmarks/phase1-load-test.md)和[阶段 2 Redis 对比](benchmarks/phase2-load-test.md)，异步链路见[阶段 3 消息验收](benchmarks/phase3-mq-verification.md)，限流与页面验证见[阶段 4 验收](benchmarks/phase4-rate-limit.md)，故障恢复见[阶段 5 验收](benchmarks/phase5-reliability.md)，监控实测见[阶段 6 演练](benchmarks/phase6-observability.md)。

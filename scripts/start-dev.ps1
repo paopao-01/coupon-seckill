@@ -1,4 +1,6 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿param([switch]$Monitoring)
+
+$ErrorActionPreference = 'Stop'
 
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
@@ -7,8 +9,13 @@ try {
         throw 'Created .env. Fill in MYSQL_PASSWORD, MYSQL_ROOT_PASSWORD, RABBITMQ_PASSWORD and COUPON_ADMIN_TOKEN, then run this script again.'
     }
 
+    $composeFiles = @('-f', 'compose.yaml')
+    if ($Monitoring) {
+        $composeFiles += @('-f', 'compose.monitoring.yaml')
+    }
+
     # 复用 Compose 的引号、变量展开和优先级规则，避免应用与容器读到不同配置。
-    $resolved = docker compose config --environment
+    $resolved = docker compose @composeFiles config --environment
     if ($LASTEXITCODE -ne 0) {
         throw 'Docker Compose could not read the local configuration.'
     }
@@ -54,9 +61,12 @@ try {
     if ($local.APP_JAVA_HOME) {
         $appEnvironment['JAVA_HOME'] = $local.APP_JAVA_HOME
     }
+    if ($Monitoring) {
+        $appEnvironment['MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE'] = 'health,prometheus'
+    }
 
     Get-Command mvn -ErrorAction Stop | Out-Null
-    docker compose up -d --wait
+    docker compose @composeFiles up -d --wait
     if ($LASTEXITCODE -ne 0) {
         throw 'Docker Compose did not start healthy middleware.'
     }
